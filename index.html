@@ -58,6 +58,13 @@ const STALE_DAYS={A:7,B:10};
 // Scheduled tasks (When = Scheduled) use schedDate; everything else uses dueDate
 const schedOf=t=>t.priority==="S"&&t.schedDate?t.schedDate:null;
 const effDate=t=>{const a=t.dueDate||null,b=schedOf(t);if(a&&b)return a<b?a:b;return a||b;};
+// 12/17: a task on Today comes off Today when it's changed to Soon/Later — unless it's In Progress or dated today or earlier
+const leavesToday=x=>!!x&&!!x.today&&!x.inProgress&&!(effDate(x)&&effDate(x)<=todayDS());
+const fmtDoneDate=ds=>{if(!ds||ds==="trivial")return"";const[y,m,d]=ds.split("-");const cy=String(new Date().getFullYear());return MONTHS_SHORT[parseInt(m)-1]+" "+parseInt(d)+(y!==cy?", "+y:"");};
+// 12/17: when the scheduled date and the due date are the same day, show the date once
+function DateBadges({task,calc}){const sd=schedOf(task);const cd=calc?task.calculatedDate:undefined;
+  if(sd&&task.dueDate&&sd===task.dueDate)return <DueBadge dueDate={task.dueDate} calculatedDate={cd} sched/>;
+  return <>{sd&&<DueBadge dueDate={sd} sched/>}{task.dueDate&&<DueBadge dueDate={task.dueDate} calculatedDate={cd}/>}</>;}
 // List order (11/04/26): This week (overdue or dated within 7 days) → Available → Scheduled within a month → Soon → Scheduled later → Someday
 const dsPlus=n=>{const d=new Date();d.setDate(d.getDate()+n);return toDS(d.getFullYear(),d.getMonth(),d.getDate());};
 const pushedLabel=t=>!t.today&&t.returnOn?"↻ "+(t.returnOn<=tomorrowDS()?"Tmrw":fmtDueDate(t.returnOn)):null;
@@ -71,8 +78,8 @@ const recordMissed=(prev,t,doneOn,extra={})=>[...prev.map(x=>x.id===t.id?{...x,m
 function byProject(list,projects,within){const pi=id=>{const i=projects.findIndex(p=>p.id===id);return i<0?999:i;};
   const s=list.slice().sort((a,b)=>pi(a.projectId)-pi(b.projectId)||(within?within(a,b):0));return s.map((t,i)=>({t,first:i===0||s[i-1].projectId!==t.projectId}));}
 const ProjHead=({name})=><div style={{fontSize:".68rem",fontWeight:700,color:C.text2,textTransform:"uppercase",letterSpacing:".04em",padding:"6px 0 1px"}}>{name}</div>;
-const LIST_GROUPS=["W","A","S1","B","S2","C"];
-const listGroup=t=>{const d=effDate(t);if(d&&d<=dsPlus(7))return "W";if(t.priority==="S"){const s=t.schedDate;return (!s||s<=dsPlus(30))?"S1":"S2";}return t.priority==="B"?"B":t.priority==="C"?"C":"A";};
+const LIST_GROUPS=["W","A","S1","B","L","S2","C"];
+const listGroup=t=>{const d=effDate(t);if(d&&d<=dsPlus(7))return "W";if(t.priority==="S"){const s=t.schedDate;return (!s||s<=dsPlus(30))?"S1":"S2";}return t.priority==="B"?"B":t.priority==="L"?"L":t.priority==="C"?"C":"A";};
 // Inside a group: ALL CAPS first, then dated within a month (earliest first), then undated, then dated later
 const listRank=t=>{const d=effDate(t);return !d?1:d<=dsPlus(30)?0:2;};
 const listSort=(a,b)=>{const cc=capsSort(a,b);if(cc!==0)return cc;const ra=listRank(a),rb=listRank(b);if(ra!==rb)return ra-rb;const ad=effDate(a),bd=effDate(b);if(ad&&bd&&ad!==bd)return ad<bd?-1:1;if(a.inProgress&&!b.inProgress)return-1;if(!a.inProgress&&b.inProgress)return 1;return 0;};
@@ -169,9 +176,16 @@ function lastDoneOf(task,tasks){let best=task.lastDone||"";for(const t of tasks)
 
 function getAboutMe(){try{return localStorage.getItem("wh_about_me_v6")||"";}catch(e){return "";}}
 function setAboutMe(v){localStorage.setItem("wh_about_me_v6",v);}
+// Plain-words distance from today ("tomorrow", "in 3 days (Fri)") so Kate never has to count days herself
+function dueWords(ds){if(!ds||!/^\d{4}-\d{2}-\d{2}$/.test(ds))return"";const n=new Date();const a=new Date(n.getFullYear(),n.getMonth(),n.getDate());const [y,m,d]=ds.split("-").map(Number);const b=new Date(y,m-1,d);const diff=Math.round((b-a)/86400000);const wd=b.toLocaleDateString("en-US",{weekday:"short"});
+  if(diff===0)return"today";if(diff===1)return"tomorrow ("+wd+")";if(diff===-1)return"yesterday, overdue by 1 day";if(diff<0)return"overdue by "+(-diff)+" days";return"in "+diff+" days ("+wd+")";}
 function nowStamp(){const n=new Date();return n.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric"})+", "+n.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"});}
 // Coach task suggestions: pull out [[TASK: ...]] lines so they show as buttons instead of text
 function splitCoachTasks(text){const tasks=[];const clean=(text||"").replace(/\[\[TASK:\s*([^\]]+?)\s*\]\]/gi,(m,t)=>{tasks.push(t.trim());return "";}).replace(/\[\[DAY:[^\]]*\]\]/gi,"").replace(/\n{3,}/g,"\n\n").trim();return{clean,tasks};}
+// 12/17: what Kate heard in today's OTHER conversations, so she doesn't make you repeat yourself
+function todayOtherCtx(logs,excl){const t=(logs||{})[todayDS()]||[];const lab={morning:"Morning check-in",midday:"Midday check-in",evening:"Evening check-in",chat:"Ask Kate chat"};
+  const parts=t.filter(l=>l.type!==excl&&(l.messages||[]).some(m=>m.content&&m.content!=="__pending__")).map(l=>"--- Earlier today: "+(lab[l.type]||l.type)+" ---\n"+(l.messages||[]).filter(m=>m.content&&m.content!=="__pending__").slice(-10).map(m=>(m.role==="user"?"User":"Kate")+": "+m.content).join("\n"));
+  return parts.length?"\n\nEarlier today (already discussed — don't make her repeat it):\n"+parts.join("\n\n"):"";}
 // Short description of a change, for the Undo bar
 function describeChange(a,b){
   const q=s=>"“"+(s.length>34?s.slice(0,32)+"…":s)+"”";
@@ -195,14 +209,14 @@ async function kateGuessMood(convo){
 function dayConvo(logs){return (logs||[]).flatMap(l=>(l.messages||[])).filter(m=>m&&m.content&&m.content!=="__pending__").map(m=>(m.role==="user"?"User: ":"Kate: ")+m.content).join("\n");}
 async function askCoach(messages,ctx=""){
   const about=getAboutMe().trim();
-  const sys=COACH_SYS+DAY_RULES+"\n\nCurrent date and time: "+nowStamp()+"."+(about?"\n\nAbout the user:\n"+about:"")+(ctx?"\n\nUser data:\n"+ctx:"");
+  const sys=COACH_SYS+DAY_RULES+"\n\nCurrent date and time: "+nowStamp()+". Tomorrow is "+(()=>{const t=new Date();t.setDate(t.getDate()+1);return t.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"});})()+". Due and scheduled dates in the user data come with the day count already worked out — use those words as given and never count days yourself."+(about?"\n\nAbout the user:\n"+about:"")+(ctx?"\n\nUser data:\n"+ctx:"");
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),30000);
   let res;
   const apiKey=getApiKey();
   const headers={"content-type":"application/json","anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"};
   if(apiKey){headers["x-api-key"]=apiKey;}
-  try{res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",signal:controller.signal,headers,body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,stream:false,system:sys,messages:messages.slice(-12)})});}
+  try{res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",signal:controller.signal,headers,body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,stream:false,system:sys,messages:messages.slice(-30)})});}
   catch(e){clearTimeout(timeout);if(e.name==="AbortError")throw new Error("Kate timed out — try again.");throw new Error("Network error: "+e.message);}
   clearTimeout(timeout);
   if(!res.ok){if(res.status===429)throw new Error("Rate limit — wait a moment.");if(res.status===401)throw new Error("API key invalid — check Settings.");throw new Error("HTTP "+res.status);}
@@ -224,13 +238,13 @@ function CoachTaskButtons({content,tasks,setTasks}){
     ?<div key={t} style={{fontSize:".74rem",color:"#2d6b2d",fontStyle:"italic"}}>✓ On your list: {t}</div>
     :<button key={t} onClick={()=>{setTasks(prev=>[...prev,{id:uid(),title:t,priority:"A",projectId:"misc",addedDate:todayDS(),doneDate:null,today:true}]);setAdded(a=>[...a,t]);}} style={{textAlign:"left",padding:"4px 10px",borderRadius:8,border:"1px solid #B8941F",background:"#FEF3C7",color:"#6b4c0a",fontSize:".76rem",fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>＋ Add to Today: {t}</button>)}</div>);
 }
-function Confirm({title,body,onOk,onCancel,okLabel="Delete",okColor=C.pa}){return(<div style={S.overlay} onClick={onCancel}><div style={{...S.modal,maxWidth:340}} onClick={e=>e.stopPropagation()}><div style={{fontFamily:"Georgia,serif",fontSize:"1.05rem",fontWeight:600,marginBottom:10}}>{title}</div><p style={{fontSize:".87rem",color:C.text2,marginBottom:16}}>{body}</p><div style={{display:"flex",justifyContent:"flex-end",gap:8}}><button style={btn("ghost")} onClick={onCancel}>Cancel</button><button style={btn("primary",{background:okColor})} onClick={onOk}>{okLabel}</button></div></div></div>);}
+function Confirm({title,body,onOk,onCancel,okLabel="Delete",okColor=C.pa,cancelLabel="Cancel"}){return(<div style={S.overlay} onClick={onCancel}><div style={{...S.modal,maxWidth:340}} onClick={e=>e.stopPropagation()}><div style={{fontFamily:"Georgia,serif",fontSize:"1.05rem",fontWeight:600,marginBottom:10}}>{title}</div><p style={{fontSize:".87rem",color:C.text2,marginBottom:16}}>{body}</p><div style={{display:"flex",justifyContent:"flex-end",gap:8}}><button style={btn("ghost")} onClick={onCancel}>{cancelLabel}</button><button style={btn("primary",{background:okColor})} onClick={onOk}>{okLabel}</button></div></div></div>);}
 function FormRow({label,children}){return <div style={{marginBottom:12}}>{label&&<label style={{display:"block",fontSize:".82rem",fontWeight:600,color:C.text2,marginBottom:4}}>{label}</label>}{children}</div>;}
 function MoodOpt({emoji,label,selected,bg,border,color,onClick}){return <div onClick={onClick} style={{flex:1,minWidth:70,padding:"8px 4px",border:`2px solid ${selected?border:C.border}`,borderRadius:8,textAlign:"center",cursor:"pointer",fontSize:".82rem",fontWeight:500,background:selected?bg:"transparent",color:selected?color:C.text2,transition:"all .15s",userSelect:"none"}}>{emoji} {label}</div>;}
 function Chip({label,selected,onClick,dashed}){return <div onClick={onClick} style={{padding:"4px 10px",borderRadius:20,fontSize:".77rem",fontWeight:500,cursor:"pointer",border:`1px ${dashed?"dashed":"solid"} ${selected?C.accent:C.border}`,background:selected?C.accent:C.bg2,color:selected?"#fff":dashed?C.text3:C.text2,transition:"all .12s"}}>{label}</div>;}
 function ChipsEditor({wordList,selected,onChange,onAddWord}){return <div style={{display:"flex",flexWrap:"wrap",gap:5,marginTop:6}}>{wordList.map(w=><Chip key={w} label={w} selected={selected.includes(w)} onClick={()=>onChange(selected.includes(w)?selected.filter(x=>x!==w):[...selected,w])}/>)}<Chip label="+ Other" dashed onClick={onAddWord}/></div>;}
 
-function MoodCalendar({moodData,tasks,coachLogs,onDayClick}){
+function MoodCalendar({moodData,tasks,coachLogs,onDayClick,onOpenTask,onReopenTask}){
   const dstore=useDays();
   const [cal,setCal]=useState({y:new Date().getFullYear(),m:new Date().getMonth()});
   const [search,setSearch]=useState("");const [searchResults,setSearchResults]=useState([]);
@@ -246,9 +260,9 @@ function MoodCalendar({moodData,tasks,coachLogs,onDayClick}){
     <div style={{marginBottom:10}}>
       <input style={{...S.input,fontSize:".84rem"}} value={search} onChange={e=>doSearch(e.target.value)} placeholder="Search completed tasks…"/>
       {searchResults.length>0&&<div style={{marginTop:6,maxHeight:180,overflowY:"auto",border:`1px solid ${C.border}`,borderRadius:8,background:C.bg}}>
-        {searchResults.map(r=>{const parts=r.date.split("-");const label=`${MONTHS[parseInt(parts[1])-1]} ${parseInt(parts[2])}, ${parts[0]}`;return(<div key={r.id} onClick={()=>jumpTo(r.date)} style={{padding:"8px 12px",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        {searchResults.map(r=>{const parts=r.date.split("-");const label=`${MONTHS[parseInt(parts[1])-1]} ${parseInt(parts[2])}, ${parts[0]}`;return(<div key={r.id} onClick={()=>{setSearch("");setSearchResults([]);if(onOpenTask)onOpenTask(r.id);else jumpTo(r.date);}} style={{padding:"8px 12px",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
           <span style={{fontSize:".84rem",color:C.text}}>{r.title}</span>
-          <span style={{fontSize:".76rem",color:C.text3,flexShrink:0,marginLeft:8}}>{label}</span>
+          <span style={{display:"flex",alignItems:"center",gap:6,flexShrink:0}}><span style={{fontSize:".76rem",color:C.text3}}>{label}</span>{onReopenTask&&<button style={{...S.btnIcon,fontSize:".72rem",padding:"2px 7px",whiteSpace:"nowrap"}} title="Reopen this task" onClick={e=>{e.stopPropagation();onReopenTask(r.id);setSearchResults(prev=>prev.filter(x=>x.id!==r.id));}}>↺ Reopen</button>}</span>
         </div>);})}
       </div>}
       {search&&searchResults.length===0&&<div style={{marginTop:4,fontSize:".78rem",color:C.text3,padding:"4px 2px"}}>No completed tasks found.</div>}
@@ -364,7 +378,7 @@ function TaskModal({task,projects,defaultProjectId,onSave,onClose,onRemoveToday,
       :<div style={{display:"flex",gap:6}}><input autoFocus style={{...S.input,flex:1}} value={newProj} onChange={e=>setNewProj(e.target.value)} placeholder="New project name" onKeyDown={e=>{if(e.key==="Enter"&&newProj.trim()){setProjId(onCreateProject(newProj.trim()));setNewProj(null);}}}/><button style={btn("primary",{padding:"6px 12px"})} onClick={()=>{if(!newProj.trim())return;setProjId(onCreateProject(newProj.trim()));setNewProj(null);}}>Add</button><button style={btn("ghost",{padding:"6px 10px"})} onClick={()=>setNewProj(null)}>✕</button></div>}
     </FormRow>
     {recur?<FormRow label="When"><div style={{fontSize:".8rem",color:C.text3,fontStyle:"italic"}}>🔁 Recurring tasks appear On Deck automatically 3 days before their next date.</div></FormRow>
-    :<FormRow label="When"><select style={S.select} value={pri} onChange={e=>{const v=e.target.value;setPri(v);if(v==="S"&&!schedDate&&dueDate)setSchedDate(dueDate);}}><option value="A">Available</option><option value="B">Soon</option><option value="S">Scheduled</option><option value="C">Someday</option></select>
+    :<FormRow label="When"><select style={S.select} value={pri} onChange={e=>{const v=e.target.value;setPri(v);if(v==="S"&&!schedDate&&dueDate)setSchedDate(dueDate);}}><option value="A">Available — ready now</option><option value="B">Soon — coming up next</option><option value="L">Later — on the radar</option><option value="S">Scheduled — pick a date</option><option value="C">Someday — wishful thinking</option></select>
       {pri==="S"&&<div style={{display:"flex",gap:6,alignItems:"center",marginTop:6}}><span style={{fontSize:".8rem",color:C.text2,flexShrink:0}}>📅 Do it on</span><input type="date" style={{...S.input,flex:"0 0 auto",width:150,fontSize:".84rem",padding:"6px 8px"}} value={schedDate} onChange={e=>setSchedDate(e.target.value)}/></div>}
     </FormRow>}
     <FormRow label="Status">
@@ -439,7 +453,7 @@ function TaskRow({task,onComplete,onEdit,dragHandleProps,onSnooze,isParked,noRet
         {isWaiting&&<span style={{fontSize:".8rem"}}>⏸️</span>}
         {task.inProgress&&!isWaiting&&<span style={{fontSize:".8rem"}}>⏳</span>}
         {task.returnOn&&!task.today&&!noReturnTag&&<span style={{fontSize:".66rem",color:C.text3,border:`1px solid ${C.border}`,borderRadius:8,padding:"0 5px"}} title="Comes back to Today">↻ {task.returnOn<=tomorrowDS()?"Tmrw":fmtDueDate(task.returnOn)}</span>}
-        {schedOf(task)&&<DueBadge dueDate={task.schedDate} sched/>}{task.dueDate&&<DueBadge dueDate={task.dueDate} calculatedDate={task.calculatedDate}/>}
+        <DateBadges task={task} calc/>
       </div>
       {task.notes&&!task.waitingOn&&!task.inProgress&&<div style={{fontSize:".77rem",color:C.text3,marginTop:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{task.notes}</div>}
     </div>
@@ -447,6 +461,18 @@ function TaskRow({task,onComplete,onEdit,dragHandleProps,onSnooze,isParked,noRet
 }
 
 function ProgressPromptModal({task,onLog,onClose}){const [note,setNote]=useState("");const [followUp,setFollowUp]=useState(task.dueDate||"");return(<div style={S.overlay} onClick={onClose}><div style={{...S.modal,maxWidth:380}} onClick={e=>e.stopPropagation()}><div style={{fontFamily:"Georgia,serif",fontSize:"1.1rem",fontWeight:600,marginBottom:6}}>🔄 {task.title}</div><textarea style={{...S.textarea,minHeight:80}} value={note} onChange={e=>setNote(e.target.value)} placeholder="What got done?" autoFocus/><div style={{marginTop:10,marginBottom:4,fontSize:".8rem",color:C.text3}}>Follow-up date (optional — adds Waiting status)</div><input type="date" style={{...S.input,width:"100%",fontSize:".84rem",padding:"6px 8px"}} value={followUp} onChange={e=>setFollowUp(e.target.value)}/><div style={{display:"flex",flexDirection:"column",gap:8,marginTop:14,paddingTop:12,borderTop:`1px solid ${C.border}`}}><button style={btn("primary")} onClick={()=>onLog(task.id,note,false,followUp)}>Save — Keep In Progress</button><button style={btn("ghost")} onClick={()=>onLog(task.id,note,true,followUp)}>Mark Complete</button></div></div></div>);}
+
+function SoonSortModal({tasks,projects,onApply,onClose}){
+  const soon=tasks.filter(t=>!t.doneDate&&t.priority==="B"&&!t.recur);const [sel,setSel]=useState([]);
+  const toggle=id=>setSel(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
+  const rows=byProject(soon,projects,listSort);
+  return(<div style={S.overlay} onClick={onClose}><div style={S.modal} onClick={e=>e.stopPropagation()}>
+    <div style={{fontFamily:"Georgia,serif",fontSize:"1.1rem",fontWeight:600,marginBottom:4}}>Sort my Soon tasks</div>
+    <div style={{fontSize:".8rem",color:C.text3,marginBottom:12}}>Soon = coming up next. Tap any that are really "on the radar" and they'll move to Later.</div>
+    {rows.length===0&&<div style={{fontSize:".85rem",color:C.text3,fontStyle:"italic"}}>No Soon tasks right now.</div>}
+    {rows.map(({t,first})=>{const proj=projects.find(p=>p.id===t.projectId);const on=sel.includes(t.id);return(<React.Fragment key={t.id}>{first&&<ProjHead name={proj?proj.name:"Misc Tasks"}/>}<div onClick={()=>toggle(t.id)} style={{display:"flex",alignItems:"center",gap:8,padding:"6px 8px",margin:"2px 0",borderRadius:8,cursor:"pointer",border:`1px solid ${on?"#6a4f8f":C.border}`,background:on?"#ece6f5":"transparent"}}><span style={{fontSize:".84rem",flex:1,minWidth:0}}>{t.title}</span><span style={{fontSize:".72rem",color:on?"#6a4f8f":C.text3,fontWeight:600,flexShrink:0}}>{on?"→ Later":"Soon"}</span></div></React.Fragment>);})}
+    <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:16,paddingTop:12,borderTop:`1px solid ${C.border}`}}><button style={btn("ghost")} onClick={onClose}>Cancel</button><button style={btn("primary")} onClick={()=>onApply(sel)}>{sel.length?`Move ${sel.length} to Later`:"Done"}</button></div>
+  </div></div>);}
 
 function TodayRow({task,projects,onComplete,onEdit,onDelete,onRemoveToday,handleRef}){
   const [hov,setHov]=useState(false);const proj=projects.find(p=>p.id===task.projectId);const priCol={A:{bg:"#fde8e7",color:C.pa},B:{bg:"#fef3e2",color:C.pb},S:{bg:"#e3edf7",color:"#3a6a98"},C:{bg:"#e8f4e6",color:C.pc}};const pc=priCol[task.priority]||priCol.A;
@@ -460,18 +486,18 @@ function TodayRow({task,projects,onComplete,onEdit,onDelete,onRemoveToday,handle
         {task.inProgress&&!task.waiting&&<span style={{fontSize:".78rem"}}>⏳</span>}
         {task.waiting&&<span style={{fontSize:".78rem"}}>⏸️</span>}
         {proj&&proj.id!=="misc"&&<span style={{padding:"1px 6px",fontSize:".66rem",background:C.bg2,color:C.text3,borderRadius:4,border:`1px solid ${C.border}`}}>{proj.name}</span>}
-        {schedOf(task)&&!task.doneDate&&!task.progressedOn&&<DueBadge dueDate={task.schedDate} sched/>}{task.dueDate&&!task.doneDate&&!task.progressedOn&&<DueBadge dueDate={task.dueDate}/>}
+        {!task.doneDate&&!task.progressedOn&&<DateBadges task={task}/>}
       </div>
       {task.notes&&<div style={{fontSize:".77rem",color:C.text3,marginTop:1}}>{task.notes}</div>}
     </div>
     {!task.doneDate&&<div style={{display:"flex",gap:2,flexShrink:0}}>
-      <button style={{...S.btnIcon,width:28,height:28,fontSize:".7rem",color:C.text3,fontWeight:700}} onClick={()=>onRemoveToday(task.id)} title="Remove from Today">↩</button>
-      <button style={{...S.btnIcon,width:28,height:28}} onClick={()=>onDelete(task.id)}>🗑</button>
+      <button style={{...S.btnIcon,width:28,height:28,fontSize:"1rem",color:C.text2,fontWeight:700}} onClick={()=>onRemoveToday(task.id)} title="Push to tomorrow">↓</button>
+      
     </div>}
   </div>);
 }
 
-function PriorityGroup({projId,pri,priTasks,priLabel,priCol,completeTask,setEditTask,setShowTask,addToToday,removeFromToday,reorderTasks,isParked,setTasks}){
+function PriorityGroup({projId,pri,priTasks,priLabel,priCol,completeTask,setEditTask,setShowTask,addToToday,removeFromToday,reorderTasks,isParked,setTasks,hideLabel}){
   const containerRef=useRef(null);
   const stateRef=useRef({idx:null,ghost:null,startY:0,rowEls:[],handleEls:[],tasks:priTasks});
   stateRef.current.tasks=priTasks;
@@ -550,7 +576,7 @@ function PriorityGroup({projId,pri,priTasks,priLabel,priCol,completeTask,setEdit
   },[projId,pri]);
 
   return(<div ref={containerRef} style={{marginBottom:4,opacity:isSub?.85:1,userSelect:"none",WebkitUserSelect:"none"}}>
-    <div style={{display:"inline-flex",padding:"2px 8px",borderRadius:10,fontSize:".71rem",fontWeight:700,marginBottom:4,background:pc.bg,color:pc.color}}>{priLabel[pri]}</div>
+    {!hideLabel&&<div style={{display:"inline-flex",padding:"2px 8px",borderRadius:10,fontSize:".71rem",fontWeight:700,marginBottom:4,background:pc.bg,color:pc.color}}>{priLabel[pri]}</div>}
     {priTasks.map((task,ti)=>(
       <div key={task.id} ref={el=>stateRef.current.rowEls[ti]=el}
         style={{display:"flex",alignItems:"flex-start",gap:4}}>
@@ -566,14 +592,18 @@ function PriorityGroup({projId,pri,priTasks,priLabel,priCol,completeTask,setEdit
 
 function TodoTab({tasks,projects,setTasks,setProjects,openTaskId,onOpenedTask,onReviewGeorge}){
 
-  const [showTask,setShowTask]=useState(false);const [editTask,setEditTask]=useState(null);const [showProj,setShowProj]=useState(false);const [collapsed,setCollapsed]=useState({__recur__:true,__waiting__:true,__completedProjs__:true});const [confirm,setConfirm]=useState(null);const [addingTo,setAddingTo]=useState(null);const [addingToToday,setAddingToToday]=useState(false);const [progressPrompt,setProgressPrompt]=useState(null);const [nextLater,setNextLater]=useState([]);
+  const [showTask,setShowTask]=useState(false);const [editTask,setEditTask]=useState(null);const [showProj,setShowProj]=useState(false);const [collapsed,setCollapsed]=useState({__recur__:true,__waiting__:true,__completedProjs__:true});const [confirm,setConfirm]=useState(null);const [addingTo,setAddingTo]=useState(null);const [addingToToday,setAddingToToday]=useState(false);const [progressPrompt,setProgressPrompt]=useState(null);const [nextLater,setNextLater]=useState([]);const [showSoonSort,setShowSoonSort]=useState(false);const [projDone,setProjDone]=useState(null);const prevTasksRef=useRef(null);
   const active=tasks.filter(t=>!t.doneDate);
+  // 12/17: when the LAST open task in a project is checked off, offer to mark the project complete (deleting a task doesn't count)
+  useEffect(()=>{const prev=prevTasksRef.current;prevTasksRef.current=tasks;if(!prev)return;const nm=new Map(tasks.map(x=>[x.id,x]));
+    for(const p of projects){if(p.id==="misc"||p.completed)continue;if(tasks.some(x=>x.projectId===p.id&&!x.doneDate))continue;
+      if(prev.some(x=>x.projectId===p.id&&!x.doneDate&&nm.get(x.id)&&nm.get(x.id).doneDate)){setProjDone(p.id);break;}}},[tasks]);
   useEffect(()=>{if(!openTaskId)return;const t=tasks.find(x=>x.id===openTaskId);if(t){setEditTask(t);setAddingTo(null);setAddingToToday(false);setShowTask(true);}if(onOpenedTask)onOpenedTask();},[openTaskId]);
   const _todayActive=active.filter(t=>t.today).filter(t=>t.progressedOn!==todayDS()).sort(capsSort);
   const _todayProgressed=active.filter(t=>t.today&&t.progressedOn===todayDS());
   const _todayDone=tasks.filter(t=>t.completedOn===todayDS()&&t.doneDate);
   const todayTasks=[..._todayActive,..._todayProgressed,..._todayDone];
-  const saveTask=data=>{const isToday=addingToToday;const compTime=(()=>{const n=new Date();const h=n.getHours();return h<12?"morning":h<17?"afternoon":"evening";})();const shouldBeToday=(()=>{if(!isToday)return false;/* 11/07: anything added from the Today card stays on Today, unless waiting or planned for a later date */if(data.waiting)return false;if(data.priority==="S"&&data.schedDate&&data.schedDate>todayDS())return false;if(data.recur&&data.dueDate&&data.dueDate>todayDS())return false;return true;})();setTasks(prev=>{const updated=editTask?prev.map(t=>{if(t.id!==editTask.id)return t;const hadProgress=t.progressLog?.length||0;const hasNewProgress=data.progressLog?.length>hadProgress;const setProgressed=data.inProgress&&hasNewProgress?{progressedOn:todayDS()}:{};const futureSched=data.priority==="S"&&data.schedDate&&data.schedDate>todayDS()?{today:undefined,returnOn:undefined}:{};return{...t,...data,...setProgressed,...futureSched,completedTime:data.doneDate?compTime:t.completedTime};}):[...prev,{id:uid(),...data,addedDate:todayDS(),doneDate:data.doneDate||null,today:shouldBeToday?true:undefined}];// If completing a recurring task, create next instance
+  const saveTask=data=>{const isToday=addingToToday;const compTime=(()=>{const n=new Date();const h=n.getHours();return h<12?"morning":h<17?"afternoon":"evening";})();const shouldBeToday=(()=>{if(!isToday)return false;/* 11/07: anything added from the Today card stays on Today, unless waiting or planned for a later date */if(data.waiting)return false;if(data.priority==="S"&&data.schedDate&&data.schedDate>todayDS())return false;if(data.recur&&data.dueDate&&data.dueDate>todayDS())return false;return true;})();setTasks(prev=>{const updated=editTask?prev.map(t=>{if(t.id!==editTask.id)return t;const hadProgress=t.progressLog?.length||0;const hasNewProgress=data.progressLog?.length>hadProgress;const setProgressed=data.inProgress&&hasNewProgress?{progressedOn:todayDS()}:{};const futureSched=data.priority==="S"&&data.schedDate&&data.schedDate>todayDS()?{today:undefined,returnOn:undefined}:{};const slowDown=(data.priority==="B"||data.priority==="L")&&data.priority!==t.priority&&!data.recur&&!data.doneDate&&leavesToday({...t,...data})?{today:undefined,returnOn:undefined}:{};return{...t,...data,...setProgressed,...futureSched,...slowDown,completedTime:data.doneDate?compTime:t.completedTime};}):[...prev,{id:uid(),...data,addedDate:todayDS(),doneDate:data.doneDate||null,today:shouldBeToday?true:undefined}];// If completing a recurring task, create next instance
 if(editTask&&data.doneDate&&!editTask.doneDate&&doneForMissed({...editTask,recurMode:data.recurMode||editTask.recurMode,dueDate:editTask.dueDate},data.doneDate)){const {doneDate,completedOn,...rest}=data;const live={...editTask,...rest,doneDate:null,completedOn:undefined};return recordMissed(prev.map(x=>x.id===editTask.id?live:x),live,data.doneDate,{completedTime:compTime});}
 if(editTask&&data.doneDate&&!editTask.doneDate&&(data.recur||editTask.recur)){const next=spawnNext({...editTask,...data},data.doneDate);if(next)return[...updated,next];}return updated;});setShowTask(false);setEditTask(null);setAddingTo(null);setAddingToToday(false);};
   const completeTask=id=>{const task=tasks.find(t=>t.id===id);if(task?.inProgress){if(task.progressedOn===todayDS()){// Toggle off — uncheck progress for today
@@ -619,7 +649,7 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
   const projContainerRef=useRef(null);
   const projTouch=useRef({idx:null,ghost:null,startY:0,rowEls:[],handleEls:[],list:[]});
   projTouch.current.list=visibleProjs;
-  const priLabel={W:"This week",A:"Available",B:"Soon",S:"Scheduled",S1:"Scheduled",S2:"Scheduled later",C:"Someday"};const priCol={W:{bg:"#fde0d0",color:"#a0401c"},A:{bg:"#fde8e7",color:C.pa},B:{bg:"#fef3e2",color:C.pb},S:{bg:"#e3edf7",color:"#3a6a98"},S1:{bg:"#e3edf7",color:"#3a6a98"},S2:{bg:"#e3edf7",color:"#3a6a98"},C:{bg:"#e8f4e6",color:C.pc}};
+  const priLabel={W:"This week",A:"Available",B:"Soon",L:"Later",S:"Scheduled",S1:"Scheduled",S2:"Scheduled, further out",C:"Someday"};const priCol={W:{bg:"#fde0d0",color:"#a0401c"},A:{bg:"#fde8e7",color:C.pa},B:{bg:"#fef3e2",color:C.pb},L:{bg:"#ece6f5",color:"#6a4f8f"},S:{bg:"#e3edf7",color:"#3a6a98"},S1:{bg:"#e3edf7",color:"#3a6a98"},S2:{bg:"#e3edf7",color:"#3a6a98"},C:{bg:"#e8f4e6",color:C.pc}};
   const dragRef=useRef({idx:null,projId:null,pri:null});
   const todayDragRef=useRef({idx:null});
   const recurDragRef=useRef({idx:null});
@@ -756,11 +786,12 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
           {proj.id!=="misc"&&!isOpen&&<button style={{...S.btnIcon,marginLeft:2}} onClick={e=>{e.stopPropagation();setConfirm({type:"project",id:proj.id,name:proj.name});}}>🗑</button>}
         </div>
         {isOpen&&<div style={{padding:"4px 10px"}}>
-          {pt.length===0&&!proj.completed&&<div style={{color:C.text3,fontSize:".83rem",padding:"4px 0"}}>No tasks yet.</div>}
+          {pt.length===0&&!proj.completed&&<div style={{color:C.text3,fontSize:".83rem",padding:"4px 0"}}>{tasks.some(t=>t.projectId===proj.id&&t.doneDate)?"All tasks done.":"No tasks yet."}</div>}
           {proj.completed&&pt.length===0&&<div style={{color:C.text3,fontSize:".83rem",padding:"4px 0",fontStyle:"italic"}}>All tasks completed.</div>}
           {LIST_GROUPS.map(pri=>{
             const priTasks=pt.filter(t=>!t.doneDate&&(!t.recur||(pri==="W"&&!!t.dueDate))&&listGroup(t)===pri).slice().sort(listSort);
             if(!priTasks.length)return null;
+            if(pri==="C"){const sk=proj.id+"__someday__";const so=collapsed[sk]===true;return <div key={pri} style={{marginBottom:4}}><div onClick={()=>setCollapsed(c=>({...c,[sk]:!c[sk]}))} style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",userSelect:"none",marginBottom:so?4:0}}><span style={{fontSize:".7rem",color:C.text3,display:"inline-block",transform:so?"":"rotate(-90deg)",transition:"transform .2s"}}>▾</span><span style={{display:"inline-flex",padding:"2px 8px",borderRadius:10,fontSize:".71rem",fontWeight:700,background:priCol.C.bg,color:priCol.C.color}}>Someday ({priTasks.length})</span>{!so&&<span style={{fontSize:".7rem",color:C.text3,fontStyle:"italic"}}>tap to open</span>}</div>{so&&<PriorityGroup hideLabel projId={proj.id} pri={pri} priTasks={priTasks} priLabel={priLabel} priCol={priCol} completeTask={completeTask} setEditTask={setEditTask} setShowTask={setShowTask} addToToday={addToToday} removeFromToday={removeFromToday} reorderTasks={reorderTasks} isParked={!!proj.parked} setTasks={setTasks}/>}</div>;}
             return <PriorityGroup key={pri} projId={proj.id} pri={pri} priTasks={priTasks} priLabel={priLabel} priCol={priCol} completeTask={completeTask} setEditTask={setEditTask} setShowTask={setShowTask} addToToday={addToToday} removeFromToday={removeFromToday} reorderTasks={reorderTasks} isParked={!!proj.parked} setTasks={setTasks}/>;
           })}
         {isOpen&&(()=>{
@@ -782,7 +813,19 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
             </div>}
           </div>);
         })()}
-        {proj.id!=="misc"&&!proj.completed&&<div style={{textAlign:"right",padding:"6px 0 6px"}}><button onClick={()=>{if(pt.length>0&&!window.confirm(`"${proj.name}" still has ${pt.length} open task${pt.length!==1?"s":""}.\n\nMark it complete anyway?`))return;setProjects(prev=>prev.map(p=>p.id===proj.id?{...p,parked:false,completed:true,completedOn:todayDS()}:p));}} style={{fontSize:".74rem",color:"#2d6b2d",background:"none",border:"1px solid #c8d8b8",borderRadius:6,padding:"3px 10px",cursor:"pointer"}}>✅ Mark project complete</button></div>}
+        {(()=>{const doneP=tasks.filter(t=>t.projectId===proj.id&&t.doneDate&&t.doneDate!=="trivial").slice().sort((a,b)=>String(b.doneDate).localeCompare(String(a.doneDate)));if(!doneP.length||proj.completed)return null;const dk=proj.id+"__done__";const dOpen=collapsed[dk]===true;
+          return(<div style={{borderTop:`1px solid ${C.border}`,marginTop:4}}>
+            <div style={{display:"flex",alignItems:"center",gap:6,padding:"5px 10px",cursor:"pointer",userSelect:"none"}} onClick={()=>setCollapsed(c=>({...c,[dk]:!c[dk]}))}>
+              <span style={{fontSize:".72rem",color:C.text3,flex:1,fontStyle:"italic"}}>✓ Completed ({doneP.length})</span>
+              <span style={{fontSize:".7rem",color:C.text3,transform:dOpen?"":"rotate(-90deg)",display:"inline-block",transition:"transform .2s"}}>▾</span>
+            </div>
+            {dOpen&&<div style={{padding:"2px 10px 6px"}}>
+              {doneP.slice(0,25).map(t=><div key={t.id} style={{display:"flex",alignItems:"center",gap:6,padding:"3px 0",fontSize:".82rem",color:C.text2,cursor:"pointer"}} onClick={()=>{setEditTask(t);setShowTask(true);}}>
+                <span style={{color:"#4a6a48",flexShrink:0}}>✓</span><span style={{flex:1,minWidth:0,textDecoration:"underline dotted",textUnderlineOffset:2}}>{t.title}</span><span style={{fontSize:".7rem",color:C.text3,flexShrink:0}}>{fmtDoneDate(t.doneDate)}</span></div>)}
+              {doneP.length>25&&<div style={{fontSize:".72rem",color:C.text3,fontStyle:"italic",padding:"3px 0"}}>…and {doneP.length-25} older. See the Done tab for all.</div>}
+            </div>}
+          </div>);})()}
+        {proj.id!=="misc"&&!proj.completed&&pt.length===0&&tasks.some(t=>t.projectId===proj.id&&t.doneDate)&&<div style={{textAlign:"right",padding:"6px 0 6px"}}><button onClick={()=>{setProjects(prev=>prev.map(p=>p.id===proj.id?{...p,parked:false,completed:true,completedOn:todayDS()}:p));}} style={{fontSize:".74rem",color:"#2d6b2d",background:"none",border:"1px solid #c8d8b8",borderRadius:6,padding:"3px 10px",cursor:"pointer"}}>✅ Mark project complete</button></div>}
         </div>}
       </div>);
   };
@@ -829,7 +872,7 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
       const sortedOnDeck=(()=>{const base=onDeckTasks.slice().sort((a,b)=>{const cc=capsSort(a,b);if(cc!==0)return cc;const ad=effDate(a),bd=effDate(b);const aHas=!!ad,bHas=!!bd;if(aHas&&!bHas)return-1;if(!aHas&&bHas)return 1;if(aHas&&bHas&&ad!==bd)return ad<bd?-1:1;return 0;});if(!onDeckOrder)return base;const ordered=onDeckOrder.map(id=>base.find(t=>t.id===id)).filter(Boolean);const rest=base.filter(t=>!onDeckOrder.includes(t.id));return[...ordered,...rest];})();
       onDeckTouchState.current.tasks=sortedOnDeck;
       // show the card if anything is on it: main list, project Available tasks, or Soon-without-date
-      const odHasMore=active.some(t=>!t.today&&!t.doneDate&&!t.waiting&&!t.recur&&(t.priority==="A"||(t.priority==="B"&&!t.dueDate))&&t.projectId!=="misc"&&(()=>{const pr=projects.find(p=>p.id===t.projectId);return pr&&!pr.parked&&!pr.completed;})())||active.some(t=>t.priority==="B"&&!t.dueDate&&!t.today&&!t.doneDate&&!t.recur&&!t.waiting&&!projects.find(p=>p.id===t.projectId)?.parked);
+      const odHasMore=active.some(t=>!t.today&&!t.doneDate&&!t.waiting&&!t.recur&&(t.priority==="A"||(t.priority==="B"&&!t.dueDate))&&t.projectId!=="misc"&&(()=>{const pr=projects.find(p=>p.id===t.projectId);return pr&&!pr.parked&&!pr.completed;})())||active.some(t=>t.priority==="B"&&!t.today&&!t.doneDate&&!t.recur&&!t.waiting&&!projects.find(p=>p.id===t.projectId)?.parked);
       return (onDeckTasks.length>0||odHasMore)&&(
       <div style={{background:C.card,border:`1.5px solid ${C.pa}22`,borderRadius:12,marginBottom:14,overflow:"hidden"}}>
         <div style={{display:"flex",alignItems:"center",gap:8,padding:"7px 14px",background:"#fde8e7",cursor:"pointer",userSelect:"none"}} onClick={()=>setCollapsed(c=>({...c,__onDeck__:!c.__onDeck__}))}>
@@ -850,12 +893,12 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
         {(()=>{
           const availProjects=active.filter(t=>{if(t.today||t.doneDate||t.waiting||t.recur||t.priority!=="A")return false;if(t.projectId==="misc")return false;const proj=projects.find(p=>p.id===t.projectId);if(!proj||proj.parked||proj.completed)return false;if(onDeckTasks.find(x=>x.id===t.id))return false;return true;});if(availProjects.length>0){const apOpen=collapsed.__availProjects__!==true;return(<div style={{borderTop:`1px solid ${C.pa}22`,marginTop:4}}><div style={{display:"flex",alignItems:"center",gap:6,padding:"6px 10px",cursor:"pointer",userSelect:"none"}} onClick={()=>setCollapsed(c=>({...c,__availProjects__:!c.__availProjects__}))}><span style={{fontSize:".78rem",color:C.pa,fontWeight:600,flex:1}}>Available — Projects ({availProjects.length})</span><span style={{fontSize:".7rem",color:C.text3,transform:apOpen?"":"rotate(-90deg)",display:"inline-block",transition:"transform .2s"}}>▾</span></div>{apOpen&&<div style={{padding:"2px 10px 8px"}}>{byProject(availProjects,projects,listSort).map(({t,first})=>{const proj=projects.find(p=>p.id===t.projectId);return(<React.Fragment key={t.id}>{first&&<ProjHead name={proj?proj.name:""}/>}<div style={{display:"flex",alignItems:"center",gap:4,padding:"3px 0 3px 8px"}}><div style={{flex:1,fontSize:".83rem",color:C.text,cursor:"pointer",textDecoration:"underline dotted",textUnderlineOffset:2,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} onClick={()=>{setEditTask(t);setShowTask(true);}}>{t.title}</div><button onClick={()=>addToToday(t.id)} style={{padding:"2px 8px",fontSize:".7rem",fontWeight:600,color:"#B8941F",border:`1px solid #B8941F`,borderRadius:8,background:C.td2,cursor:"pointer",flexShrink:0}}>+ Today</button></div></React.Fragment>);})}</div>}</div>);}return null;})()}
         {(()=>{
-          const soonNoDates=active.filter(t=>t.priority==="B"&&!t.dueDate&&!t.today&&!t.doneDate&&!t.recur&&!t.waiting&&!projects.find(p=>p.id===t.projectId)?.parked);
+          const soonNoDates=active.filter(t=>t.priority==="B"&&!onDeckTasks.find(x=>x.id===t.id)&&!t.today&&!t.doneDate&&!t.recur&&!t.waiting&&!projects.find(p=>p.id===t.projectId)?.parked);
           if(!soonNoDates.length)return null;
-          const soonOpen=collapsed.__soonNoDate__===true;
+          const soonOpen=collapsed.__soonNoDate__!==true;
           return(<div style={{borderTop:`1px solid ${C.pa}22`,marginTop:4}}>
             <div style={{display:"flex",alignItems:"center",gap:6,padding:"6px 10px",cursor:"pointer",userSelect:"none"}} onClick={()=>setCollapsed(c=>({...c,__soonNoDate__:!c.__soonNoDate__}))}>
-              <span style={{fontSize:".78rem",color:C.pb,fontWeight:600,flex:1}}>Soon — No Date ({soonNoDates.length})</span>
+              <span style={{fontSize:".78rem",color:C.pb,fontWeight:600,flex:1}}>Soon ({soonNoDates.length})</span><button title="Move some Soon tasks to Later" onClick={e=>{e.stopPropagation();setShowSoonSort(true);}} style={{padding:"1px 8px",fontSize:".68rem",color:C.text2,border:`1px solid ${C.border}`,borderRadius:8,background:"transparent",cursor:"pointer"}}>Sort…</button>
               <span style={{fontSize:".7rem",color:C.text3,transform:soonOpen?"":"rotate(-90deg)",display:"inline-block",transition:"transform .2s"}}>▾</span>
             </div>
             {soonOpen&&<div style={{padding:"2px 10px 8px"}}>
@@ -986,6 +1029,8 @@ setTasks(prev=>prev.map(x=>x.id===id?{...x,progressedOn:undefined,completedOn:un
     {showProj&&<ProjectModal onSave={addProject} onClose={()=>setShowProj(false)}/>}
     {(()=>{const nt=tasks.find(t=>t.needsNextDate&&!t.doneDate&&!nextLater.includes(t.id));if(!nt||showTask||progressPrompt)return null;return <NextDateModal key={nt.id} task={nt} onLater={()=>setNextLater(l=>[...l,nt.id])} onStop={id=>setTasks(prev=>prev.filter(x=>x.id!==id))} onSave={(id,d)=>{const t3=new Date();t3.setDate(t3.getDate()+3);const ds3=toDS(t3.getFullYear(),t3.getMonth(),t3.getDate());setTasks(prev=>prev.map(x=>x.id===id?{...x,dueDate:d,calculatedDate:undefined,needsNextDate:undefined,priority:d<=ds3?"A":"B"}:x));}}/>;})()}
     {progressPrompt&&<ProgressPromptModal task={progressPrompt} onLog={handleProgressLog} onClose={()=>setProgressPrompt(null)}/>}
+    {showSoonSort&&<SoonSortModal tasks={tasks} projects={projects} onClose={()=>setShowSoonSort(false)} onApply={ids=>{if(ids.length)setTasks(prev=>prev.map(x=>ids.includes(x.id)?{...x,priority:"L",...(leavesToday(x)?{today:undefined,returnOn:undefined}:{})}:x));setShowSoonSort(false);}}/>}
+    {projDone&&!showTask&&!progressPrompt&&(()=>{const pj=projects.find(p=>p.id===projDone);if(!pj||pj.completed)return null;return <Confirm title="All done!" body={`Every task in "${pj.name}" is done. Mark the project complete?`} okLabel="Mark complete" okColor={C.mgr} cancelLabel="Not yet" onOk={()=>{setProjects(prev=>prev.map(p=>p.id===pj.id?{...p,parked:false,completed:true,completedOn:todayDS()}:p));setProjDone(null);}} onCancel={()=>setProjDone(null)}/>;})()}
   </div>);
 }
 
@@ -1007,12 +1052,13 @@ function CompletedTab({tasks,projects,setTasks}){
     </div>
     {lastDeleted&&<div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",marginBottom:8,background:C.bg2,border:`1px solid ${C.border}`,borderRadius:8,fontSize:".82rem"}}><span style={{flex:1,color:C.text2}}>"{lastDeleted.title}" deleted</span><button onClick={()=>{setTasks(prev=>[...prev,lastDeleted]);setLastDeleted(null);}} style={{padding:"3px 10px",borderRadius:8,border:`1px solid ${C.accent}`,background:"transparent",color:C.accent,fontSize:".78rem",fontWeight:600,cursor:"pointer"}}>Undo</button><button onClick={()=>setLastDeleted(null)} style={{background:"none",border:"none",cursor:"pointer",color:C.text3}}>✕</button></div>}
     {done.length===0?<div style={{textAlign:"center",padding:"28px 16px",color:C.text3}}><div style={{fontSize:"2rem",marginBottom:6}}>📋</div><p style={{fontSize:".86rem"}}>No completed tasks yet.</p></div>:(
-      <table style={{width:"100%",borderCollapse:"collapse",fontSize:".83rem"}}>
+      <table style={{width:"100%",borderCollapse:"collapse",fontSize:".83rem",tableLayout:"fixed"}}>
+        <colgroup><col/><col style={{width:"22%"}}/><col style={{width:"18%"}}/><col style={{width:84}}/></colgroup>
         <thead><tr>{[["Task","task"],["Project","project"],["Done","date"],["",""]].map(([h,s])=><th key={h} onClick={s?()=>setSortBy(s):undefined} style={{textAlign:"left",padding:"6px 8px",borderBottom:`2px solid ${C.border}`,fontSize:".72rem",fontWeight:600,textTransform:"uppercase",color:s&&sortBy===s?C.accent:C.text3,cursor:s?"pointer":"default",userSelect:"none"}}>{h}{s&&sortBy===s?" ▾":""}</th>)}</tr></thead>
-        <tbody>{done.map(t=>{const proj=getProj(t.projectId)||{name:"Misc"};return <tr key={t.id}><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`}}><span style={{cursor:"pointer",textDecoration:"underline dotted",textUnderlineOffset:3}} onClick={()=>setViewTask(t)}>{t.title}</span></td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`,color:C.text3,fontSize:".78rem"}}>{proj.name}</td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`,whiteSpace:"nowrap",color:C.text3}}>{fmtDate(t.doneDate)}</td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`}}><div style={{display:"flex",gap:4}}><button style={S.btnIcon} onClick={()=>setTasks(prev=>prev.map(x=>x.id===t.id?{...x,doneDate:null}:x))} title="Reopen">↩</button><button style={S.btnIcon} onClick={()=>{setLastDeleted(t);setTasks(prev=>prev.filter(x=>x.id!==t.id));}}>🗑</button></div></td></tr>;})}</tbody>
+        <tbody>{done.map(t=>{const proj=getProj(t.projectId)||{name:"Misc"};return <tr key={t.id}><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`,wordBreak:"break-word"}}><span style={{cursor:"pointer",textDecoration:"underline dotted",textUnderlineOffset:3}} onClick={()=>setEditReopenTask(t)}>{t.title}</span></td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`,color:C.text3,fontSize:".78rem",wordBreak:"break-word"}}>{proj.name}</td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`,whiteSpace:"nowrap",color:C.text3}}>{fmtDate(t.doneDate)}</td><td style={{padding:"6px 8px",borderBottom:`1px solid ${C.border}`}}><div style={{display:"flex",gap:4,flexWrap:"wrap"}}><button style={{...S.btnIcon,fontSize:".74rem",padding:"3px 8px",whiteSpace:"nowrap"}} onClick={()=>setTasks(prev=>prev.map(x=>x.id===t.id?{...x,doneDate:null}:x))} title="Reopen this task">↺ Reopen</button><button style={S.btnIcon} onClick={()=>{setLastDeleted(t);setTasks(prev=>prev.filter(x=>x.id!==t.id));}}>🗑</button></div></td></tr>;})}</tbody>
       </table>
     )}
-    {editReopenTask&&<TaskModal task={editReopenTask} projects={projects} defaultProjectId={editReopenTask.projectId||"misc"} onSave={data=>{setTasks(prev=>prev.map(t=>t.id===editReopenTask.id?{...t,...data}:t));setEditReopenTask(null);}} onClose={()=>setEditReopenTask(null)} onDelete={id=>{setTasks(prev=>prev.filter(t=>t.id!==id));setEditReopenTask(null);}}/>}
+    {editReopenTask&&<TaskModal heading="Edit completed task" task={editReopenTask} projects={projects} defaultProjectId={editReopenTask.projectId||"misc"} onSave={data=>{setTasks(prev=>prev.map(t=>t.id===editReopenTask.id?{...t,...data}:t));setEditReopenTask(null);}} onClose={()=>setEditReopenTask(null)} onDelete={id=>{setTasks(prev=>prev.filter(t=>t.id!==id));setEditReopenTask(null);}}/>}
     {viewTask&&<ViewTaskModal task={viewTask} projects={projects} onClose={()=>setViewTask(null)} onSave={(id,notes)=>{setTasks(prev=>prev.map(t=>t.id===id?{...t,notes}:t));setViewTask(null);}} onReopen={(id,notes)=>{const t=tasks.find(x=>x.id===id);if(t){setTasks(prev=>prev.map(x=>x.id===id?{...x,doneDate:null,notes}:x));setViewTask(null);setEditReopenTask({...t,doneDate:null,notes});}}} fmtDate={fmtDate}/>}
   </div>);
 }
@@ -1037,7 +1083,7 @@ function CheckInPanel({moodData,actData,tasks,coachLogs,dismissed,onDismiss,onSa
     // Mood/activity last 5 days
     const recent=[];for(let i=0;i<5;i++){const d=new Date();d.setDate(d.getDate()-i);const k=toDS(d.getFullYear(),d.getMonth(),d.getDate());if(moodData[k]||actData[k])recent.push({date:k,mood:moodData[k]?.mood,phys:actData[k]?.phys});}
     // Active tasks
-    const ts=tasks.filter(t=>!t.doneDate).slice(0,12).map(t=>`[${t.priority}${t.today?"★":""}${t.inProgress?"⏳":""}${t.waiting?"⏸️":""}] ${t.title}${t.dueDate?" (due:"+t.dueDate+")":""}${schedOf(t)?" (scheduled:"+t.schedDate+")":""}`);
+    const ts=tasks.filter(t=>!t.doneDate).slice(0,12).map(t=>`[${t.priority}${t.today?"★":""}${t.inProgress?"⏳":""}${t.waiting?"⏸️":""}] ${t.title}${t.dueDate?" (due:"+t.dueDate+" — "+dueWords(t.dueDate)+")":""}${schedOf(t)?" (scheduled:"+t.schedDate+" — "+dueWords(t.schedDate)+")":""}`);
     // Recent completions last 7 days
     const sevenAgo=new Date();sevenAgo.setDate(sevenAgo.getDate()-7);const sevenAgoDS=toDS(sevenAgo.getFullYear(),sevenAgo.getMonth(),sevenAgo.getDate());
     const done=tasks.filter(t=>t.doneDate&&t.doneDate>=sevenAgoDS).map(t=>`${t.title} (completed:${t.completedOn||t.doneDate}${t.completedTime?" at "+t.completedTime:""})`);
@@ -1048,7 +1094,7 @@ function CheckInPanel({moodData,actData,tasks,coachLogs,dismissed,onDismiss,onSa
     let ctx="Recent mood/activity: "+JSON.stringify(recent)+".\nActive tasks: "+(ts.join(", ")||"none")+".\nCompleted last 7 days: "+(done.join(", ")||"none")+".";
     if(mems)ctx+="\n\n"+mems;
     if(recentChats)ctx+="\n\nRecent conversations:\n"+recentChats;
-    ctx+=geoKateCtx()+dayKateCtx();
+    ctx+=todayOtherCtx(coachLogs,type)+geoKateCtx()+dayKateCtx();
     return ctx;};
   const send=async(msg)=>{
     const text=msg||reply.trim();if(!text||loading)return;setReply("");setLoading(true);setError("");setStarted(true);
@@ -1144,12 +1190,12 @@ function CoachTab({moodData,actData,tasks,projects,setTasks,coachMemory,onUpdate
   useEffect(()=>{const tl=(coachLogs[todayDS()]||[]).find(l=>l.type==="chat");if(tl)setChatHist(tl.messages);setChatLoaded(true);},[]);
   useEffect(()=>{if(chatLoaded&&chatHist.length>0&&onSaveLog)onSaveLog(todayDS(),"chat",chatHist);},[chatHist,chatLoaded]);
   useEffect(()=>{if(msgsRef.current)msgsRef.current.scrollTop=msgsRef.current.scrollHeight;},[chatHist,chatLoading]);
-  const buildCtx=useCallback(()=>{const recent=[];for(let i=0;i<7;i++){const d=new Date();d.setDate(d.getDate()-i);const k=toDS(d.getFullYear(),d.getMonth(),d.getDate());if(moodData[k]||actData[k])recent.push({date:k,mood:moodData[k]?.mood||null,phys:actData[k]?.phys||null});}const active=tasks.filter(t=>!t.doneDate).slice(0,6).map(t=>`[${t.priority}] ${t.title}`);const sevenAgo=new Date();sevenAgo.setDate(sevenAgo.getDate()-7);const sevenDS=toDS(sevenAgo.getFullYear(),sevenAgo.getMonth(),sevenAgo.getDate());const compl=tasks.filter(t=>t.doneDate&&t.doneDate!=="trivial"&&t.doneDate>=sevenDS).slice(-4).map(t=>t.title);const memStr=coachMemory.insights.length>0?"\n\nMemories about the user:\n"+coachMemory.insights.map((m,i)=>`${i+1}. ${m}`).join("\n"):"";const recentLogs=[];Object.entries(coachLogs||{}).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,3).forEach(([dk,logs])=>{logs.forEach(log=>{if(log.messages){const notes=log.messages.filter(m=>m.role==="user"&&m.content&&m.content.length>10&&m.content!=="__pending__").map(m=>m.content).join(" / ");if(notes)recentLogs.push(`${dk}: ${notes}`);}});});const logsStr=recentLogs.length>0?"\n\nRecent check-in notes:\n"+recentLogs.join("\n"):"";return`Recent 7 days: ${JSON.stringify(recent)}. Active: ${active.join(", ")||"none"}. Completed: ${compl.join(", ")||"none"}.${logsStr}${memStr}${geoKateCtx()}${dayKateCtx()}`;},[moodData,actData,tasks,coachMemory]);
+  const buildCtx=useCallback(()=>{const recent=[];for(let i=0;i<7;i++){const d=new Date();d.setDate(d.getDate()-i);const k=toDS(d.getFullYear(),d.getMonth(),d.getDate());if(moodData[k]||actData[k])recent.push({date:k,mood:moodData[k]?.mood||null,phys:actData[k]?.phys||null});}const active=tasks.filter(t=>!t.doneDate).slice(0,6).map(t=>`[${t.priority}] ${t.title}`);const sevenAgo=new Date();sevenAgo.setDate(sevenAgo.getDate()-7);const sevenDS=toDS(sevenAgo.getFullYear(),sevenAgo.getMonth(),sevenAgo.getDate());const compl=tasks.filter(t=>t.doneDate&&t.doneDate!=="trivial"&&t.doneDate>=sevenDS).slice(-4).map(t=>t.title);const memStr=coachMemory.insights.length>0?"\n\nMemories about the user:\n"+coachMemory.insights.map((m,i)=>`${i+1}. ${m}`).join("\n"):"";const recentLogs=[];Object.entries(coachLogs||{}).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,3).forEach(([dk,logs])=>{logs.forEach(log=>{if(log.messages){const notes=log.messages.filter(m=>m.role==="user"&&m.content&&m.content.length>10&&m.content!=="__pending__").map(m=>m.content).join(" / ");if(notes)recentLogs.push(`${dk}: ${notes}`);}});});const logsStr=recentLogs.length>0?"\n\nRecent check-in notes:\n"+recentLogs.join("\n"):"";return`Recent 7 days: ${JSON.stringify(recent)}. Active: ${active.join(", ")||"none"}. Completed: ${compl.join(", ")||"none"}.${logsStr}${memStr}${todayOtherCtx(coachLogs,"chat")}${geoKateCtx()}${dayKateCtx()}`;},[moodData,actData,tasks,coachMemory,coachLogs]);
   const loadInsight=async()=>{setInsightLoading(true);setInsight("Thinking…");setInsightError("");setInsightSecs(0);const timer=setInterval(()=>setInsightSecs(s=>s+1),1000);const ht=setTimeout(()=>{clearInterval(timer);setInsightLoading(false);setInsight("");setInsightError("Timed out — tap Refresh again.");},30000);try{const h=new Date().getHours();const tc=h<12?"morning":h<17?"midday":"evening";const memList=coachMemory?.insights?.length>0?"Known about the user:\n"+coachMemory.insights.map((m,i)=>(i+1)+". "+m).join("\n"):"";const insightPrompt=`It is ${tc}. You are Kate, the user's personal coach. Using everything you know about them — their recent mood, tasks, and especially these memories: ${memList||"none saved yet"} — give them ONE brief, specific, personal insight or nudge. Reference something real from their life. Do not include any [[TASK:]] lines. 2 sentences max. Do NOT ask about anything already resolved in the memories.`;const txt=await askCoach([{role:"user",content:insightPrompt}],buildCtx());if(txt&&txt.length>20){setInsight(txt);storageSet("wh_insight_today",{date:todayDS(),text:txt});}else{setInsight("");setInsightError("Empty response — tap Refresh to try again.");}}catch(e){setInsight("");setInsightError("Error: "+e.message);}clearInterval(timer);clearTimeout(ht);setInsightLoading(false);};
   useEffect(()=>{if(insightLoadedRef.current)return;insightLoadedRef.current=true;storageGet("wh_insight_today",null).then(saved=>{if(saved&&saved.date===todayDS()&&saved.text&&saved.text.length>20)setInsight(saved.text);else setInsight("Tap Refresh for your check-in insight.");});},[]);
   const doPatterns=async()=>{setPatLoading(true);setPatResult("");setError("");try{const txt=await askCoach([{role:"user",content:"Look at my mood and activity data. What patterns do you see? Be specific and personal."}],buildCtx());setPatResult(txt);}catch(e){setError(e.message);}setPatLoading(false);};
   const [chatTasksAdded,setChatTasksAdded]=useState([]);
-  const sendMsg=async(override)=>{const msg=override||input.trim();if(!msg||chatLoading)return;setInput("");setError("");if(!override){const ht=extractHashTasks(msg);if(ht.length){setTasks(prev=>[...prev,...ht.map(title=>({id:uid(),title,priority:"A",projectId:"misc",addedDate:todayDS(),doneDate:null,today:true}))]);setChatTasksAdded(ht);setTimeout(()=>setChatTasksAdded([]),4000);}}const newHist=[...chatHist,{role:"user",content:msg}];setChatHist(newHist);setChatLoading(true);try{const reply=await askCoach(newHist,buildCtx());const updated=[...newHist,{role:"assistant",content:reply}];setChatHist(updated.length>20?updated.slice(-20):updated);const lowerMsg=msg.toLowerCase();const memTrigger=lowerMsg.includes("save that")||lowerMsg.includes("remember that")||lowerMsg.includes("save it")||lowerMsg.includes("remind me")||lowerMsg.includes("remember this")||lowerMsg.includes("don't forget");if(memTrigger){try{const memPrompt=`The user said "${msg}". Extract ONE concise memory to save (max 20 words). Focus on preferences, boundaries, health updates, decisions, or things to remember. If nothing worth saving, respond with just "SKIP". Respond with only the memory text or SKIP.`;const memR=await askCoach([{role:"user",content:memPrompt}],buildCtx());if(memR&&!memR.includes("SKIP")&&memR.trim().length>5){const newMem=splitCoachTasks(memR).clean;const updated2={insights:[...(coachMemory?.insights||[]),newMem],lastUpdated:todayDS()};onUpdateMemory(updated2);}}catch(e){}}}catch(e){if(e.message.includes("Rate limit")||e.message.includes("429")||e.message.includes("Network"))setError("Kate is offline — try again later.");else setChatHist(h=>[...h,{role:"assistant",content:"Sorry: "+e.message}]);}setChatLoading(false);};
+  const sendMsg=async(override)=>{const msg=override||input.trim();if(!msg||chatLoading)return;setInput("");setError("");if(!override){const ht=extractHashTasks(msg);if(ht.length){setTasks(prev=>[...prev,...ht.map(title=>({id:uid(),title,priority:"A",projectId:"misc",addedDate:todayDS(),doneDate:null,today:true}))]);setChatTasksAdded(ht);setTimeout(()=>setChatTasksAdded([]),4000);}}const newHist=[...chatHist,{role:"user",content:msg}];setChatHist(newHist);setChatLoading(true);try{const reply=await askCoach(newHist,buildCtx());const updated=[...newHist,{role:"assistant",content:reply}];setChatHist(updated.length>40?updated.slice(-40):updated);const lowerMsg=msg.toLowerCase();const memTrigger=lowerMsg.includes("save that")||lowerMsg.includes("remember that")||lowerMsg.includes("save it")||lowerMsg.includes("remind me")||lowerMsg.includes("remember this")||lowerMsg.includes("don't forget");if(memTrigger){try{const memPrompt=`The user said "${msg}". Extract ONE concise memory to save (max 20 words). Focus on preferences, boundaries, health updates, decisions, or things to remember. If nothing worth saving, respond with just "SKIP". Respond with only the memory text or SKIP.`;const memR=await askCoach([{role:"user",content:memPrompt}],buildCtx());if(memR&&!memR.includes("SKIP")&&memR.trim().length>5){const newMem=splitCoachTasks(memR).clean;const updated2={insights:[...(coachMemory?.insights||[]),newMem],lastUpdated:todayDS()};onUpdateMemory(updated2);}}catch(e){}}}catch(e){if(e.message.includes("Rate limit")||e.message.includes("429")||e.message.includes("Network"))setError("Kate is offline — try again later.");else setChatHist(h=>[...h,{role:"assistant",content:"Sorry: "+e.message}]);}setChatLoading(false);};
   return(<div>
     <PendingCatchupBanner coachLogs={coachLogs||{}} onSaveLog={onSaveLog||(()=>{})}/>
     {(()=>{const type=getCheckInType();const showCheckin=type&&!checkInDismissed;return(<>
@@ -1300,7 +1346,7 @@ async function driveSync(){
 function isoLocal(d){const o=-d.getTimezoneOffset(),sg=o>=0?"+":"-",p=n=>String(Math.floor(Math.abs(n))).padStart(2,"0");return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${sg}${p(o/60)}:${p(o%60)}`;}
 function recurEvery(r){if(!r)return null;if(r.startsWith("custom:")){const[,n,u]=r.split(":");if(u==="manual")return "manual";const k=parseInt(n)||1;return k+" "+(k===1?u.replace(/s$/,""):u);}if(/^\d+days$/.test(r))return parseInt(r)+" days";return {daily:"1 day",weekly:"1 week",biweekly:"2 weeks",monthly:"1 month"}[r]||r;}
 function buildGeorgeFile(tasks,projects,coachLogs){
-  const pr=id=>projects.find(p=>p.id===id);const when={A:"available",B:"soon",S:"scheduled",C:"someday"};
+  const pr=id=>projects.find(p=>p.id===id);const when={A:"available",B:"soon",L:"later",S:"scheduled",C:"someday"};
   const days=Object.entries(coachLogs||{}).filter(([k,l])=>(l||[]).some(x=>(x.messages||[]).some(m=>m.role==="user"))).map(([k])=>k).sort();
   const open=tasks.filter(t=>!t.doneDate).filter(t=>{const p=pr(t.projectId);return !(p&&(p.parked||p.completed));});
   const dstore=daysGet().days||{};const today=todayDS();const kinds=ds=>(dstore[ds]||{}).types||[];
@@ -1313,7 +1359,7 @@ function buildGeorgeFile(tasks,projects,coachLogs){
     tasks:open.map(t=>({id:t.id,title:t.title,project:(pr(t.projectId)||{name:"Misc Tasks"}).name,when:when[t.priority]||"available",
       dueDate:t.dueDate||null,scheduledDate:t.priority==="S"&&t.schedDate?t.schedDate:null,waiting:!!t.waiting,waitingOn:t.waitingOn||null,
       inProgress:!!t.inProgress,onToday:!!t.today,onDeck:!t.today&&!!(t.onDeck||(effDate(t)&&effDate(t)<=dsPlus(3))),
-      pushCount:t.pushCount||0,lastPushed:t.lastPushed||null,
+      pushCount:(t.priority==="B"||t.priority==="L")?0:(t.pushCount||0),lastPushed:(t.priority==="B"||t.priority==="L")?null:(t.lastPushed||null),
       recurring:t.recur?{every:recurEvery(t.recur),ifMissed:isManualRecur(t.recur)?"manual":(t.recurMode==="fixed"?"fixed":"flexible"),lastDone:lastDoneOf(t,tasks)}:null,
       notes:t.notes||""}))};
 }
@@ -1411,7 +1457,7 @@ function geoSimilar(title,tasks){
   const n=geoNorm(title);if(!n)return null;const w=new Set(n.split(" ").filter(x=>x.length>2));
   return tasks.find(t=>{if(t.doneDate)return false;const tn=geoNorm(t.title);if(!tn)return false;if(tn===n||(tn.length>4&&n.includes(tn))||(n.length>4&&tn.includes(n)))return true;
     const tw=new Set(tn.split(" ").filter(x=>x.length>2));if(w.size<2||tw.size<2)return false;let both=0;w.forEach(x=>{if(tw.has(x))both++;});return both/Math.max(w.size,tw.size)>=0.6;})||null;}
-const geoWhen={available:"A",soon:"B",scheduled:"S",someday:"C"};
+const geoWhen={available:"A",soon:"B",later:"L",scheduled:"S",someday:"C"};
 // Turn an addTask message into a MoGo task
 function geoDraftTask(m,projects){
   const pm=geoMatchProject(m.project,projects);
@@ -1594,7 +1640,7 @@ function SettingsModal({onClose}){
   const masked=key?key.slice(0,8)+"…"+key.slice(-4):"";
   return(<div style={S.overlay} onClick={onClose}><div style={{...S.modal,maxWidth:440}} onClick={e=>e.stopPropagation()}>
     <div style={{fontFamily:"Georgia,serif",fontSize:"1.1rem",fontWeight:600,marginBottom:4}}>⚙️ Settings</div>
-    <div style={{fontSize:".78rem",color:C.text3,marginBottom:16}}>Your API key is stored locally on this device only.</div>
+    <div style={{fontSize:".78rem",color:C.text3,marginBottom:4}}>Your API key is stored locally on this device only.</div><div style={{fontSize:".72rem",color:C.text3,marginBottom:16}}>MoGo version 12/22/26 · Later tier + Kate dates + Done fit + search completed</div>
     <DriveSettings/>
     <div style={{marginBottom:16}}>
       <label style={{display:"block",fontSize:".82rem",fontWeight:600,color:C.text2,marginBottom:6}}>Anthropic API Key</label>
@@ -1679,7 +1725,7 @@ if(t.waiting&&!t.doneDate&&t.dueDate&&t.dueDate<=threeDaysStr&&!t.onDeck){change
   useEffect(()=>{if(!loaded)return;const today=todayDS();setTasks(prev=>{let changed=false;const out=prev.map(t=>{if(t.doneDate)return t;
     if(t.returnOn&&t.returnOn<=today&&!t.today){changed=true;if(t.waiting&&!t.onDeck)return{...t,returnOn:undefined};return{...t,today:true,returnOn:undefined};}
     {const ed=effDate(t);if(ed&&ed<=today&&!t.today&&!t.returnOn&&!t.waiting&&!t.needsNextDate&&t.autoTodayOn!==today){const pr=projects.find(p=>p.id===t.projectId);if(!(pr&&(pr.parked||pr.completed))){changed=true;return{...t,today:true,autoTodayOn:today};}}}
-    if(isAllCaps(t)&&!t.today&&!t.returnOn&&!t.waiting&&!t.needsNextDate){const pr=projects.find(p=>p.id===t.projectId);if(pr&&(pr.parked||pr.completed))return t;if(t.priority==="S"&&t.schedDate&&t.schedDate>today)return t;if(t.recur&&t.dueDate&&t.dueDate>today)return t;changed=true;return{...t,today:true};}
+    if(isAllCaps(t)&&t.priority!=="L"&&!t.today&&!t.returnOn&&!t.waiting&&!t.needsNextDate){const pr=projects.find(p=>p.id===t.projectId);if(pr&&(pr.parked||pr.completed))return t;if(t.priority==="S"&&t.schedDate&&t.schedDate>today)return t;if(t.recur&&t.dueDate&&t.dueDate>today)return t;changed=true;return{...t,today:true};}
     return t;});return changed?out:prev;});},[loaded,dayKey,tasks,projects]);
   // Misc is the permanent catch-all: if it was ever parked or completed, switch it back to active
   useEffect(()=>{if(!loaded)return;setProjects(prev=>prev.some(p=>p.id==="misc"&&(p.parked||p.completed))?prev.map(p=>p.id==="misc"?{...p,parked:false,completed:false,completedOn:undefined}:p):prev);},[loaded,projects]);
@@ -1750,28 +1796,31 @@ if(t.waiting&&!t.doneDate&&t.dueDate&&t.dueDate<=threeDaysStr&&!t.onDeck){change
     </header>
     {showSearch&&(()=>{
       const q=searchQ.toLowerCase().trim();
-      const results=q?tasks.filter(t=>!t.doneDate&&t.title.toLowerCase().includes(q)).slice(0,20):[];
       const getProj=id=>projects.find(p=>p.id===id);
+      const hit=t=>t.title.toLowerCase().includes(q)||((getProj(t.projectId)||{name:"Misc"}).name||"").toLowerCase().includes(q);
+      const openRes=q?tasks.filter(t=>!t.doneDate&&hit(t)).slice(0,20):[];
+      const doneRes=q?tasks.filter(t=>t.doneDate&&hit(t)).sort((a,b)=>(b.completedOn&&b.doneDate==="trivial"?b.completedOn:b.doneDate).localeCompare(a.completedOn&&a.doneDate==="trivial"?a.completedOn:a.doneDate)).slice(0,20):[];
+      const results=[...openRes,...doneRes];
       return(<div style={{background:C.card,borderBottom:`1px solid ${C.border}`,padding:"8px 12px",position:"sticky",top:52,zIndex:190,boxShadow:"0 2px 8px rgba(44,40,32,.08)"}}>
         <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:results.length>0?8:0}}>
-          <input autoFocus style={{...S.input,flex:1,fontSize:".88rem",padding:"6px 10px"}} value={searchQ} onChange={e=>setSearchQ(e.target.value)} placeholder="Search all active tasks…"/>
+          <input autoFocus style={{...S.input,flex:1,fontSize:".88rem",padding:"6px 10px"}} value={searchQ} onChange={e=>setSearchQ(e.target.value)} placeholder="Search all tasks…"/>
           <button onClick={()=>{setShowSearch(false);setSearchQ("");}} style={{background:"none",border:"none",cursor:"pointer",color:C.text3,fontSize:"1.1rem",padding:"0 4px"}}>✕</button>
         </div>
-        {q&&results.length===0&&<div style={{fontSize:".82rem",color:C.text3,padding:"4px 2px"}}>No active tasks found.</div>}
+        {q&&results.length===0&&<div style={{fontSize:".82rem",color:C.text3,padding:"4px 2px"}}>No tasks found.</div>}
         {results.length>0&&<div style={{maxHeight:260,overflowY:"auto",borderRadius:8,border:`1px solid ${C.border}`,background:C.bg}}>
-          {results.map(t=>{const proj=getProj(t.projectId);return(<div key={t.id} onClick={()=>{setTab("todo");setShowSearch(false);setSearchQ("");setOpenTaskId(t.id);}} style={{padding:"8px 12px",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
+          {results.map((t,ri)=>{const proj=getProj(t.projectId);const isDone=!!t.doneDate;const dd=t.doneDate==="trivial"?(t.completedOn||""):(t.doneDate||"");return(<React.Fragment key={t.id}>{isDone&&ri===openRes.length&&<div style={{padding:"4px 12px",fontSize:".7rem",fontWeight:700,letterSpacing:".04em",textTransform:"uppercase",color:C.text3,background:C.bg2,borderBottom:`1px solid ${C.border}`}}>Completed</div>}<div onClick={()=>{setTab("todo");setShowSearch(false);setSearchQ("");setOpenTaskId(t.id);}} style={{padding:"8px 12px",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
             <div>
-              <div style={{fontSize:".85rem",color:C.text}}>{t.title}</div>
-              {t.notes&&<div style={{fontSize:".74rem",color:C.text3,marginTop:1}}>{t.notes.slice(0,60)}{t.notes.length>60?"…":""}</div>}
+              <div style={{fontSize:".85rem",color:isDone?C.text2:C.text}}>{t.title}</div>
+              {isDone?<div style={{fontSize:".74rem",color:C.text3,marginTop:1}}>{proj?.name||"Misc"}{dd?" · "+fmtDoneDate(dd):""}</div>:(t.notes&&<div style={{fontSize:".74rem",color:C.text3,marginTop:1}}>{t.notes.slice(0,60)}{t.notes.length>60?"…":""}</div>)}
             </div>
-            <span style={{fontSize:".72rem",color:C.text3,flexShrink:0,background:C.bg2,padding:"2px 8px",borderRadius:10,border:`1px solid ${C.border}`}}>{proj?.name||"Misc"}</span>
-          </div>);})}
+            {isDone?<button style={{...S.btnIcon,fontSize:".72rem",padding:"2px 8px",whiteSpace:"nowrap",flexShrink:0}} title="Reopen this task" onClick={e=>{e.stopPropagation();setTasks(prev=>prev.map(x=>x.id===t.id?{...x,doneDate:null}:x));}}>↺ Reopen</button>:<span style={{fontSize:".72rem",color:C.text3,flexShrink:0,background:C.bg2,padding:"2px 8px",borderRadius:10,border:`1px solid ${C.border}`}}>{proj?.name||"Misc"}</span>}
+          </div></React.Fragment>);})}
         </div>}
       </div>);
     })()}
     <nav style={S.tabbar}>{TABS.map(([id,label])=><button key={id} style={{flexShrink:0,padding:"6px 6px",background:"none",border:"none",borderBottom:tab===id?`3px solid ${C.accent}`:"3px solid transparent",fontSize:".74rem",fontWeight:tab===id?600:500,color:tab===id?C.accent:C.text2,cursor:"pointer",whiteSpace:"nowrap",transition:"all .18s"}} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     <div style={S.panel}>
-      {tab==="mood"&&<div style={S.card}><MoodCalendar moodData={moodData} tasks={tasks} coachLogs={coachLogs} onDayClick={setMoodModal}/></div>}
+      {tab==="mood"&&<div style={S.card}><MoodCalendar moodData={moodData} tasks={tasks} coachLogs={coachLogs} onDayClick={setMoodModal} onOpenTask={id=>{setTab("todo");setOpenTaskId(id);}} onReopenTask={id=>setTasks(prev=>prev.map(x=>x.id===id?{...x,doneDate:null}:x))}/></div>}
       {tab==="todo"&&<TodoTab tasks={tasks} projects={projects} setTasks={setTasks} setProjects={setProjects} openTaskId={openTaskId} onOpenedTask={()=>setOpenTaskId(null)} onReviewGeorge={()=>setGeorgeOpen(true)}/>}
       {tab==="completed"&&<CompletedTab tasks={tasks} projects={projects} setTasks={setTasks}/>}
       {tab==="coach"&&<CoachTab moodData={moodData} actData={actData} tasks={tasks} projects={projects} setTasks={setTasks} coachMemory={coachMemory} onUpdateMemory={handleUpdateMemory} coachLogs={coachLogs} onSaveLog={saveCoachLog} checkInDismissed={checkInDismissed} onDismissCheckIn={()=>setCheckInDismissed(v=>!v)} moodWords={moodWords} onSaveMood={saveMood} onSaveAct={(key,data)=>setActData(a=>({...a,[key]:data}))}/>}
